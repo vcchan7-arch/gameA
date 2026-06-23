@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Plinko Drop - Physics Game</title>
+    <style>
+        :root {
+            --bg-color: #1a1a2e;
+            --panel-color: #16213e;
+            --accent-color: #e94560;
+            --text-color: #ffffff;
+            --peg-color: #00ffff;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        #game-wrapper {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background: var(--panel-color);
+            padding: 20px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+        }
+
+        #ui-panel {
+            display: flex;
+            justify-content: space-between;
+            width: 100%;
+            max-width: 500px;
+            margin-bottom: 15px;
+            font-size: 1.2rem;
+            font-weight: bold;
+        }
+
+        .stat-box {
+            background: rgba(0, 0, 0, 0.3);
+            padding: 8px 15px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        #controls {
+            display: flex;
+            gap: 15px;
+            margin-top: 15px;
+        }
+
+        button {
+            background-color: var(--accent-color);
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 1rem;
+            font-weight: bold;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.2);
+        }
+
+        button:hover:not(:disabled) {
+            transform: translateY(-2px);
+            filter: brightness(1.2);
+        }
+
+        button:active:not(:disabled) {
+            transform: translateY(1px);
+        }
+
+        button:disabled {
+            background-color: #555;
+            cursor: not-allowed;
+            box-shadow: none;
+        }
+
+        #btn-restart {
+            background-color: #4e54c8;
+        }
+
+        #canvas-container {
+            position: relative;
+            border: 4px solid #0f3460;
+            border-radius: 10px;
+            overflow: hidden;
+            background: #0f3460;
+        }
+
+        #game-over-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(26, 26, 46, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.5s ease;
+            z-index: 10;
+        }
+
+        #game-over-screen.show {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        #game-over-screen h2 {
+            font-size: 3rem;
+            color: var(--accent-color);
+            margin: 0 0 10px 0;
+            text-shadow: 0 0 10px rgba(233, 69, 96, 0.5);
+        }
+
+        #game-over-screen p {
+            font-size: 1.5rem;
+            margin: 0 0 20px 0;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-wrapper">
+        <div id="ui-panel">
+            <div class="stat-box">Score: <span id="score-val">0</span></div>
+            <div class="stat-box">Balls: <span id="balls-val">10</span></div>
+        </div>
+
+        <div id="canvas-container">
+            <div id="game-over-screen">
+                <h2>Game Over</h2>
+                <p>Final Score: <span id="final-score">0</span></p>
+                <button onclick="resetGame()">Play Again</button>
+            </div>
+        </div>
+
+        <div id="controls">
+            <button id="btn-drop" onclick="dropBall()">Drop Ball</button>
+            <button id="btn-restart" onclick="resetGame()">Restart</button>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+    <script>
+        const { Engine, Render, Runner, Bodies, Composite, Events, Body } = Matter;
+
+        // Configuration
+        const WIDTH = 500;
+        const HEIGHT = 600;
+        const BIN_VALUES = [10, 50, 100, 50, 10];
+        const INITIAL_BALLS = 10;
+
+        // State variables
+        let engine, render, runner;
+        let score = 0;
+        let ballsRemaining = INITIAL_BALLS;
+        let activeBallsCount = 0;
+
+        // DOM Cache
+        const scoreValEl = document.getElementById('score-val');
+        const ballsValEl = document.getElementById('balls-val');
+        const btnDrop = document.getElementById('btn-drop');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const finalScoreEl = document.getElementById('final-score');
+        const canvasContainer = document.getElementById('canvas-container');
+
+        function initGame() {
+            // 1. Setup Engine
+            engine = Engine.create({ gravity: { y: 1.2 } });
+
+            // 2. Setup Renderer
+            render = Render.create({
+                element: canvasContainer,
+                engine: engine,
+                options: {
+                    width: WIDTH,
+                    height: HEIGHT,
+                    wireframes: false,
+                    background: '#111827'
+                }
+            });
+            Render.run(render);
+
+            // 3. Setup Runner
+            runner = Runner.create();
+            Runner.run(runner, engine);
+
+            // 4. Build Environment
+            buildEnvironment();
+
+            // 5. Connect Collisions
+            setupCollisions();
+        }
+
+        function buildEnvironment() {
+            const world = engine.world;
+
+            // Borders
+            const wallOptions = { isStatic: true, render: { fillStyle: '#1f2937' } };
+            const leftWall = Bodies.rectangle(5, HEIGHT / 2, 10, HEIGHT, wallOptions);
+            const rightWall = Bodies.rectangle(WIDTH - 5, HEIGHT / 2, 10, HEIGHT, wallOptions);
+            const floor = Bodies.rectangle(WIDTH / 2, HEIGHT - 5, WIDTH, 10, wallOptions);
+            Composite.add(world, [leftWall, rightWall, floor]);
+
+            // Pegboard layout grid
+            const rows = 8;
+            const startY = 100;
+            const rowSpacing = 45;
+            const pegRadius = 5;
+            const pegOptions = { 
+                isStatic: true, 
+                restitution: 0.6, 
+                render: { fillStyle: '#00ffff' } 
+            };
+
+            for (let i = 0; i < rows; i++) {
+                const isEven = i % 2 === 0;
+                const cols = isEven ? 9 : 10;
+                const xSpacing = WIDTH / (cols + 1);
+
+                for (let j = 0; j < cols; j++) {
+                    const x = xSpacing * (j + 1);
+                    const y = startY + (i * rowSpacing);
+                    const peg = Bodies.circle(x, y, pegRadius, pegOptions);
+                    Composite.add(world, peg);
+                }
+            }
+
+            // Bin Dividers
+            const binCount = BIN_VALUES.length;
+            const binWidth = WIDTH / binCount;
+            const dividerHeight = 80;
+            const dividerY = HEIGHT - (dividerHeight / 2);
+
+            for (let i = 1; i < binCount; i++) {
+                const dividerX = i * binWidth;
+                const divider = Bodies.rectangle(dividerX, dividerY, 6, dividerHeight, {
+                    isStatic: true,
+                    render: { fillStyle: '#374151' }
+                });
+                Composite.add(world, divider);
+            }
+
+            // Scoring Sensors 
+            for (let i = 0; i < binCount; i++) {
+                const sensorX = (i * binWidth) + (binWidth / 2);
+                const sensorY = HEIGHT - 20;
+                
+                const sensor = Bodies.rectangle(sensorX, sensorY, binWidth - 10, 30, {
+                    isStatic: true,
+                    isSensor: true,
+                    label: `sensor_${BIN_VALUES[i]}`,
+                    render: { fillStyle: 'transparent' }
+                });
+                Composite.add(world, sensor);
+            }
+
+            // Draw Score Text Labels onto the Canvas (Fixed & Completed)
+            Events.on(render, 'afterRender', function() {
+                const ctx = render.context;
+                ctx.font = 'bold 16px sans-serif';
+                ctx.fillStyle = '#9ca3af';
+                ctx.textAlign = 'center';
+                
+                for (let i = 0; i < binCount; i++) {
+                    const labelX = (i * binWidth) + (binWidth / 2);
+                    const labelY = HEIGHT - 40;
+                    ctx.fillText(`${BIN_VALUES[i]}`, labelX, labelY);
+                }
+            });
+        }
+
+        function dropBall() {
+            if (ballsRemaining <= 0) return;
+
+            ballsRemaining--;
+            activeBallsCount++;
+            ballsValEl.textContent = ballsRemaining;
+
+            if (ballsRemaining === 0) {
+                btnDrop.disabled = true;
+            }
+
+            // Spawn ball near the top center with a slight random variation
+            const randomX = (WIDTH / 2) + (Math.random() * 40 - 20);
+            const ball = Bodies.circle(randomX, 30, 10, {
+                restitution: 0.5,
+                friction: 0.05,
+                label: 'ball',
+                render: { fillStyle: '#e94560' }
+            });
+
+            Composite.add(engine.world, ball);
+        }
+
+        function setupCollisions() {
+            Events.on(engine, 'collisionStart', function(event) {
+                const pairs = event.pairs;
+
+                pairs.forEach(pair => {
+                    let ballBody = null;
+                    let sensorBody = null;
+
+                    if (pair.bodyA.label === 'ball' && pair.bodyB.label.startsWith('sensor_')) {
+                        ballBody = pair.bodyA;
+                        sensorBody = pair.bodyB;
+                    } else if (pair.bodyB.label === 'ball' && pair.bodyA.label.startsWith('sensor_')) {
+                        ballBody = pair.bodyB;
+                        sensorBody = pair.bodyA;
+                    }
+
+                    // Process Point Scoring
+                    if (ballBody && sensorBody) {
+                        const points = parseInt(sensorBody.label.split('_')[1]);
+                        score += points;
+                        scoreValEl.textContent = score;
+
+                        // Clean body out of engine memory safely
+                        Composite.remove(engine.world, ballBody);
+                        activeBallsCount--;
+                        checkGameOver();
+                    }
+                });
+            });
+        }
+
+        function checkGameOver() {
+            if (ballsRemaining === 0 && activeBallsCount === 0) {
+                finalScoreEl.textContent = score;
+                gameOverScreen.classList.add('show');
+            }
+        }
+
+        function resetGame() {
+            // Safe teardown of existing physics context
+            if (render) {
+                Render.stop(render);
+                render.canvas.remove();
+            }
+            if (runner) Runner.stop(runner);
+            if (engine) Composite.clear(engine.world, false);
+
+            // State Reset
+            score = 0;
+            ballsRemaining = INITIAL_BALLS;
+            activeBallsCount = 0;
+            
+            scoreValEl.textContent = score;
+            ballsValEl.textContent = ballsRemaining;
+            btnDrop.disabled = false;
+            gameOverScreen.classList.remove('show');
+
+            // Restart Engine instance
+            initGame();
+        }
+
+        // Run application on window mount
+        window.onload = initGame;
+    </script>
+</body>
+</html>
